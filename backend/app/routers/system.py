@@ -189,6 +189,8 @@ async def get_system_status():
         "status": "ready" if has_ffmpeg else "warning",
         "ffmpeg_installed": has_ffmpeg,
         "ffmpeg_path": ff_path if has_ffmpeg else None,
+        "deno_installed": bool(__import__("app.downloader", fromlist=["get_deno_path"]).get_deno_path()),
+        "deno_path": __import__("app.downloader", fromlist=["get_deno_path"]).get_deno_path(),
         "recommended_winget": "winget install Gyan.FFmpeg",
         "official_download_url": "https://www.gyan.dev/ffmpeg/builds/",
         "message": (
@@ -197,6 +199,22 @@ async def get_system_status():
             "FFmpeg is required for 1080p/4K video merging and MP3 audio conversion."
         )
     }
+
+
+@router.post("/install-deno")
+async def auto_install_deno():
+    """Auto-downloads the latest Deno JS runtime binary from denoland/deno into USER_DATA_DIR."""
+    from app.downloader import get_deno_path, ensure_deno_installed
+
+    curr = get_deno_path()
+    if curr and Path(curr).is_file():
+        return {"status": "success", "message": "Deno JS runtime is already installed and ready.", "deno_path": curr}
+
+    loop = asyncio.get_running_loop()
+    installed = await loop.run_in_executor(None, ensure_deno_installed)
+    if installed and Path(installed).is_file():
+        return {"status": "success", "message": "Deno JS runtime downloaded and ready!", "deno_path": installed}
+    raise HTTPException(status_code=500, detail="Could not automatically download Deno JS runtime.")
 
 
 @router.post("/install-ffmpeg")

@@ -11,7 +11,9 @@ import {
   startDownload, 
   getClipboardText, 
   openDownloadsFolder, 
-  openFile 
+  openFile,
+  getEngineVersion,
+  setEngineChannel
 } from "./api.js";
 import { showToast } from "./components/toast.js";
 import { showError, clearError, initErrorAlert } from "./components/error-alert.js";
@@ -54,8 +56,19 @@ const btnSubmitText = document.getElementById("btn-submit-text");
 const btnSpinner = document.getElementById("btn-spinner");
 const platformPills = document.querySelectorAll(".platform-pill");
 const qualitySelect = document.getElementById("quality-select");
+const cookieBrowserSelect = document.getElementById("cookie-browser-select");
+const engineChannelSelect = document.getElementById("engine-channel-select");
 const folderPathInput = document.getElementById("folder-path-input");
 const btnDownload = document.getElementById("btn-download");
+
+const COOKIE_BROWSER_STORAGE_KEY = "omni_cookie_browser";
+
+function getSelectedCookieBrowser() {
+  if (cookieBrowserSelect && cookieBrowserSelect.value) {
+    return cookieBrowserSelect.value;
+  }
+  return store.get("cookieBrowser") || "none";
+}
 
 let isBatchMode = false;
 
@@ -172,14 +185,15 @@ async function handleUrlSubmission(e) {
   }
 
   try {
+    const cookieBrowser = getSelectedCookieBrowser();
     let info;
     if (extracted.length > 1) {
-      info = await fetchBatchMediaInfo(extracted);
+      info = await fetchBatchMediaInfo(extracted, cookieBrowser);
     } else {
       const singleUrl = extracted[0];
       if (urlInput) urlInput.value = singleUrl;
       updatePlatformHighlights(singleUrl);
-      info = await fetchMediaInfo(singleUrl);
+      info = await fetchMediaInfo(singleUrl, cookieBrowser);
     }
     store.set("currentMedia", info);
     renderMediaInfo(info);
@@ -211,6 +225,7 @@ async function startQueuedTask(task) {
       batchItems: task.batchItems,
       playlistTitle: task.playlistTitle,
       quality: task.quality,
+      cookieBrowser: task.cookieBrowser || getSelectedCookieBrowser(),
       downloadDir: task.downloadDir || null,
     });
     showProgressView(res.task_id, task);
@@ -241,6 +256,7 @@ async function executeDownload() {
   }
 
   const quality = qualitySelect ? qualitySelect.value : "best";
+  const cookieBrowser = getSelectedCookieBrowser();
 
   let downloadDir = folderPathInput ? folderPathInput.value.trim() : null;
   if (downloadDir) {
@@ -257,6 +273,7 @@ async function executeDownload() {
       batchItems: (currentMedia.platform === "batch") ? currentMedia.items : null,
       playlistTitle: currentMedia.title,
       quality,
+      cookieBrowser,
       downloadDir: downloadDir || null,
       title: currentMedia.title || "Media Download"
     };
@@ -280,6 +297,7 @@ async function executeDownload() {
       batchItems: (currentMedia.platform === "batch") ? currentMedia.items : null,
       playlistTitle: currentMedia.title,
       quality,
+      cookieBrowser,
       downloadDir: downloadDir || null,
     });
 
@@ -304,6 +322,57 @@ function initApp() {
   });
   initSettings();
   initUpdater({ onRetrySubmission: handleUrlSubmission });
+
+  // 1b. Restore persisted browser cookie selection
+  if (cookieBrowserSelect) {
+    try {
+      const saved = localStorage.getItem(COOKIE_BROWSER_STORAGE_KEY);
+      if (saved && ["none", "firefox", "edge", "chrome", "brave"].includes(saved)) {
+        cookieBrowserSelect.value = saved;
+        store.set("cookieBrowser", saved);
+      }
+    } catch (_) {}
+
+    cookieBrowserSelect.addEventListener("change", () => {
+      const val = cookieBrowserSelect.value || "none";
+      store.set("cookieBrowser", val);
+      try {
+        localStorage.setItem(COOKIE_BROWSER_STORAGE_KEY, val);
+      } catch (_) {}
+      showToast(
+        val === "none"
+          ? "Browser cookies set to Auto"
+          : `Using ${cookieBrowserSelect.options[cookieBrowserSelect.selectedIndex].text} cookies for authentication`,
+        "info"
+      );
+    });
+  }
+
+  // 1c. Sync & switch yt-dlp engine channel (stable / nightly)
+  if (engineChannelSelect) {
+    getEngineVersion()
+      .then((info) => {
+        if (info && (info.channel === "stable" || info.channel === "nightly")) {
+          engineChannelSelect.value = info.channel;
+        }
+      })
+      .catch(() => {});
+
+    engineChannelSelect.addEventListener("change", async () => {
+      const channel = engineChannelSelect.value === "nightly" ? "nightly" : "stable";
+      showToast(`Switching yt-dlp engine to ${channel}...`, "info");
+      try {
+        const res = await setEngineChannel(channel, true);
+        const ver = res?.update?.current_version;
+        showToast(
+          ver ? `Engine switched to ${channel} (yt-dlp ${ver})` : `Engine channel set to ${channel}`,
+          "success"
+        );
+      } catch (err) {
+        showError(err);
+      }
+    });
+  }
 
   // 2. Input events & submission
   if (urlForm) {

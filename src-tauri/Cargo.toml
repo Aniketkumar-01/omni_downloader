@@ -1,0 +1,23 @@
+[package]
+name = "omnidownloader"
+version = "1.5.1"
+description = "OmniDownloader - Hybrid Tauri v2 + Managed CLI Binaries (yt-dlp, deno, ffmpeg)"
+authors = ["OmniDownloader"]
+edition = "2021"
+
+[lib]
+name = "omnidownloader_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }

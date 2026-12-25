@@ -247,7 +247,7 @@ def map_ytdlp_error(err: Any) -> ErrorDetail:
         return ErrorDetail(
             code="BOT_CHECK",
             message="YouTube requested bot verification to confirm you are human.",
-            hint="This is a standard YouTube security challenge, not an app error. Select your browser (Edge or Chrome) from the 'Cookies / Auth' dropdown to authenticate directly on your PC.",
+            hint="This is a standard YouTube security challenge, not an app error. Select your signed-in browser (Firefox, Edge, Chrome, or Brave) from the 'Cookies / Auth' dropdown below the URL bar to authenticate locally.",
             source="platform"
         )
     if "available in your country" in clean_lower or "not available in your country" in clean_lower or "geo-restricted" in clean_lower or "blocked it in your country" in clean_lower:
@@ -320,29 +320,200 @@ def clean_error_message(err_msg: str) -> str:
     s = re.sub(r'https?://\S+', '', s).strip()
     return re.sub(r'\s{2,}', ' ', s)
 
+def _get_deno_asset_name() -> str:
+    """Returns the official denoland/deno release archive name for the current platform/arch."""
+    import platform as _plat
+    machine = (_plat.machine() or "").lower()
+    is_arm64 = machine in ("arm64", "aarch64")
+    if os.name == "nt":
+        return "deno-aarch64-pc-windows-msvc.zip" if is_arm64 else "deno-x86_64-pc-windows-msvc.zip"
+    if os.uname().sysname.lower() == "darwin":
+        return "deno-aarch64-apple-darwin.zip" if is_arm64 else "deno-x86_64-apple-darwin.zip"
+    return "deno-aarch64-unknown-linux-gnu.zip" if is_arm64 else "deno-x86_64-unknown-linux-gnu.zip"
+
+def get_deno_path() -> Optional[str]:
+    """Locates the Deno JS runtime executable for yt-dlp YouTube challenge solving."""
+    from app.config import USER_DATA_DIR
+    exe_name = "deno.exe" if os.name == "nt" else "deno"
+
+    # 1. Canonical auto-downloaded location in USER_DATA_DIR
+    canonical_deno = USER_DATA_DIR / exe_name
+    if canonical_deno.is_file():
+        return str(canonical_deno.resolve())
+
+    # 2. System PATH
+    sys_deno = shutil.which("deno")
+    if sys_deno:
+        return sys_deno
+
+    # 3. Standard user-local locations
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / exe_name,
+        Path.home() / ".deno" / "bin" / exe_name,
+        Path(os.environ.get("USERPROFILE", "")) / "AppData" / "Local" / exe_name,
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand.resolve())
+    return None
+
+import threading as _threading
+_DENO_INSTALL_LOCK = _threading.Lock()
+_DENO_CHECK_INTERVAL_SEC = 30 * 24 * 60 * 60  # Refresh check every 30 days
+
+def _get_deno_version(deno_exe: str) -> Optional[str]:
+    """Returns installed deno version string (e.g. '2.9.10'), or None on failure."""
+    import subprocess
+    try:
+        proc = subprocess.run(
+            [deno_exe, "--version"],
+            capture_output=True, text=True, timeout=10
+        )
+        if proc.returncode == 0 and proc.stdout:
+            m = re.search(r"deno\s+(\d+\.\d+\.\d+)", proc.stdout)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return None
+
+def _download_deno_binary(target_exe: Path, timeout: int = 90) -> Optional[str]:
+    """Downloads latest official denoland/deno binary and atomically replaces target_exe."""
+    import io
+    import zipfile
+    import urllib.request
+
+    exe_name = target_exe.name
+    asset_name = _get_deno_asset_name()
+    url = f"https://github.com/denoland/deno/releases/latest/download/{asset_name}"
+    tmp_exe = target_exe.parent / f"{exe_name}.tmp"
+
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            member = next((n for n in z.namelist() if n.endswith(exe_name) or Path(n).name == exe_name), None)
+            if not member:
+                logger.warning(f"Could not find '{exe_name}' inside downloaded archive {asset_name}.")
+                return None
+            with z.open(member) as src, open(tmp_exe, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+        if os.name != "nt":
+            os.chmod(tmp_exe, 0o755)
+        os.replace(tmp_exe, target_exe)
+        return str(target_exe.resolve())
+    except Exception as e:
+        logger.warning(f"Deno download/update failed: {e}")
+        try:
+            if tmp_exe.exists():
+                tmp_exe.unlink()
+        except Exception:
+            pass
+        return None
+
+def ensure_deno_installed(timeout: int = 90, check_update: bool = False) -> Optional[str]:
+    """
+    Returns path to deno executable, auto-downloading the latest official release
+    from denoland/deno into USER_DATA_DIR if missing.
+    When check_update=True, also checks GitHub Releases once every 30 days and
+    refreshes USER_DATA_DIR/deno.exe if a newer version is available.
+    """
+    import json
+    import urllib.request
+    from app.config import USER_DATA_DIR
+
+    exe_name = "deno.exe" if os.name == "nt" else "deno"
+    target_exe = USER_DATA_DIR / exe_name
+    check_file = USER_DATA_DIR / "deno_update_check.json"
+
+    with _DENO_INSTALL_LOCK:
+        existing = get_deno_path()
+        if not existing:
+            logger.info("Deno not found locally. Auto-downloading latest release from GitHub...")
+            installed = _download_deno_binary(target_exe, timeout=timeout)
+            if installed:
+                logger.info(f"Deno JS runtime installed automatically at: {installed}")
+                try:
+                    check_file.write_text(json.dumps({"last_check": time.time()}), encoding="utf-8")
+                except Exception:
+                    pass
+            return installed
+
+        if not check_update:
+            return existing
+
+        # Periodic 30-day refresh check
+        now = time.time()
+        try:
+            if check_file.exists():
+                meta = json.loads(check_file.read_text(encoding="utf-8"))
+                if now - float(meta.get("last_check", 0)) < _DENO_CHECK_INTERVAL_SEC:
+                    return existing
+        except Exception:
+            pass
+
+        try:
+            req = urllib.request.Request(
+                "https://api.github.com/repos/denoland/deno/releases/latest",
+                headers={"User-Agent": "OmniDownloader", "Accept": "application/vnd.github.v3+json"}
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            latest_tag = (data.get("tag_name") or "").lstrip("vV")
+            try:
+                check_file.write_text(json.dumps({"last_check": now}), encoding="utf-8")
+            except Exception:
+                pass
+
+            if not latest_tag:
+                return existing
+
+            current_ver = _get_deno_version(existing) or "0.0.0"
+            from app.updater import is_version_newer
+            if is_version_newer(latest_tag, current_ver):
+                logger.info(f"Updating Deno JS runtime: {current_ver} -> {latest_tag}...")
+                updated = _download_deno_binary(target_exe, timeout=timeout)
+                if updated:
+                    logger.info(f"Deno JS runtime updated at: {updated}")
+                    return updated
+        except Exception as e:
+            logger.debug(f"Periodic Deno update check skipped: {e}")
+
+        return existing
+
 def get_base_ydl_opts(
     platform: str, 
     cookie_browser: Optional[str] = None,
     cookie_file: Optional[Path] = None
 ) -> Dict[str, Any]:
     """
-    Builds baseline configuration for yt-dlp, configuring User-Agent and cookies
-    without restricting YouTube format availability or stripping webpage configs.
+    Builds baseline configuration for yt-dlp, configuring JS runtime (deno),
+    gentle request pacing, and cookies without overriding yt-dlp's matched
+    client User-Agent or restricting YouTube format availability.
     """
     from app.config import COOKIES_FILE, BASE_DIR
     opts: Dict[str, Any] = {
         'quiet': True,
         'no_warnings': True,
-        'http_headers': {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
-            'Accept-Language': 'en-US,en;q=0.9',
-        },
+        'ignoreconfig': True,
         'socket_timeout': 30,
         'retries': 10,
         'fragment_retries': 10,
         'concurrent_fragment_downloads': 5,
         'buffersize': 16384,
     }
+
+    if platform == "youtube":
+        opts['sleep_interval_requests'] = 0.75
+
+    # Enable Deno JS runtime if installed so yt-dlp can solve YouTube n/sig challenges
+    deno_path = get_deno_path()
+    if deno_path:
+        opts['js_runtimes'] = {'deno': {'path': deno_path}}
+        logger.debug(f"Using Deno JS runtime at: {deno_path}")
 
     # 1. Determine active cookies (temp task file > user-data cookies.txt > workspace cookies.txt > browser)
     active_cookie = None
@@ -712,11 +883,18 @@ def build_ydl_download_options(
 
     opts = get_base_ydl_opts(platform, cookie_browser, cookie_file)
     opts['windowsfilenames'] = True  # Ensures OS-safe naming while keeping original title
+    opts['updatetime'] = False  # Keep download timestamp instead of upload date (--no-mtime)
+    opts['continuedl'] = True  # Resume partial .part files when interrupted
     opts['outtmpl'] = {}
+    if platform == "youtube":
+        opts['sleep_interval'] = 2
+        opts['max_sleep_interval'] = 5
 
     if ffmpeg_bin:
         opts['ffmpeg_location'] = ffmpeg_bin
-        logger.info(f"Using FFmpeg at: {ffmpeg_bin}")
+        cpu_threads = min(os.cpu_count() or 4, 12)
+        opts['postprocessor_args'] = {'ffmpeg': ['-threads', str(cpu_threads)]}
+        logger.info(f"Using FFmpeg at: {ffmpeg_bin} (threads={cpu_threads})")
     else:
         logger.warning("FFmpeg not detected. Stream merging will fall back to pre-muxed single-container formats.")
 
@@ -750,56 +928,60 @@ def build_ydl_download_options(
         # Full separate video + audio stream extraction and container merging into MP4
         opts['merge_output_format'] = 'mp4'
 
+        # Avoid Opus-in-MP4 on Windows YouTube downloads for better player/editor compatibility (Parabolic pattern)
+        avoid_opus = (os.name == 'nt' and platform == 'youtube')
+        audio_sel = '(bestaudio[acodec!=opus]/bestaudio)' if avoid_opus else 'bestaudio'
+
         if quality in ("2160p", "4k"):
             opts['format'] = (
-                'bestvideo[height<=?2160]+bestaudio/'
-                'bestvideo[width<=?2160]+bestaudio/'
+                f'bestvideo[height<=?2160]+{audio_sel}/'
+                f'bestvideo[width<=?2160]+{audio_sel}/'
                 'best[height<=?2160]/best[width<=?2160]/'
                 'bestvideo+bestaudio/best'
             )
             opts['format_sort'] = ['res:2160', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
         elif quality in ("1440p", "2k"):
             opts['format'] = (
-                'bestvideo[height<=?1440]+bestaudio/'
-                'bestvideo[width<=?1440]+bestaudio/'
+                f'bestvideo[height<=?1440]+{audio_sel}/'
+                f'bestvideo[width<=?1440]+{audio_sel}/'
                 'best[height<=?1440]/best[width<=?1440]/'
                 'bestvideo+bestaudio/best'
             )
             opts['format_sort'] = ['res:1440', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
         elif quality == "1080p":
             opts['format'] = (
-                'bestvideo[height<=?1080]+bestaudio/'
-                'bestvideo[width<=?1080]+bestaudio/'
+                f'bestvideo[height<=?1080]+{audio_sel}/'
+                f'bestvideo[width<=?1080]+{audio_sel}/'
                 'best[height<=?1080]/best[width<=?1080]/'
                 'bestvideo+bestaudio/best'
             )
             opts['format_sort'] = ['res:1080', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
         elif quality == "720p":
             opts['format'] = (
-                'bestvideo[height<=?720]+bestaudio/'
-                'bestvideo[width<=?720]+bestaudio/'
+                f'bestvideo[height<=?720]+{audio_sel}/'
+                f'bestvideo[width<=?720]+{audio_sel}/'
                 'best[height<=?720]/best[width<=?720]/'
                 'bestvideo+bestaudio/best'
             )
             opts['format_sort'] = ['res:720', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
         elif quality == "480p":
             opts['format'] = (
-                'bestvideo[height<=?480]+bestaudio/'
-                'bestvideo[width<=?480]+bestaudio/'
+                f'bestvideo[height<=?480]+{audio_sel}/'
+                f'bestvideo[width<=?480]+{audio_sel}/'
                 'best[height<=?480]/best[width<=?480]/'
                 'bestvideo+bestaudio/best'
             )
             opts['format_sort'] = ['res:480', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
         elif quality == "360p":
             opts['format'] = (
-                'bestvideo[height<=?360]+bestaudio/'
-                'bestvideo[width<=?360]+bestaudio/'
+                f'bestvideo[height<=?360]+{audio_sel}/'
+                f'bestvideo[width<=?360]+{audio_sel}/'
                 'best[height<=?360]/best[width<=?360]/'
                 'bestvideo+bestaudio/best'
             )
             opts['format_sort'] = ['res:360', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
         else:  # "best"
-            opts['format'] = 'bestvideo+bestaudio/best'
+            opts['format'] = f'bestvideo+{audio_sel}/bestvideo+bestaudio/best'
             opts['format_sort'] = ['res', 'fps', 'vcodec:h264:vp9:av01', 'ext:mp4:m4a']
     else:
         # Fallback when FFmpeg is not installed: single container pre-muxed progressive streams only

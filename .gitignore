@@ -2,6 +2,17 @@
 venv/
 .venv/
 env/
+test/
+para/
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Temporary / raw design scratch files
+craft-1-fast*
+*.tmp
+*.bak
 
 # Python cache & build artifacts
 __pycache__/

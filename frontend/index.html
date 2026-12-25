@@ -235,8 +235,27 @@
               <span class="platform-pill" data-platform="reddit">Reddit</span>
             </div>
 
-            <div class="deck-status-hint">
-              <span>Local processing • Zero cloud telemetry</span>
+            <div class="deck-footer-controls">
+              <div class="cookie-dock" title="Use signed-in browser cookies to bypass YouTube bot checks and age restrictions">
+                <label for="cookie-browser-select" class="cookie-label">Cookies / Auth:</label>
+                <select id="cookie-browser-select" class="cookie-select" aria-label="Browser cookies for authentication">
+                  <option value="none">None (Auto)</option>
+                  <option value="firefox">Firefox</option>
+                  <option value="edge">Edge</option>
+                  <option value="chrome">Chrome</option>
+                  <option value="brave">Brave</option>
+                </select>
+              </div>
+              <div class="cookie-dock" title="Choose Stable or Nightly yt-dlp builds (switch to Nightly if YouTube breaks temporarily)">
+                <label for="engine-channel-select" class="cookie-label">Engine:</label>
+                <select id="engine-channel-select" class="cookie-select" aria-label="yt-dlp update channel">
+                  <option value="stable">Stable</option>
+                  <option value="nightly">Nightly</option>
+                </select>
+              </div>
+              <div class="deck-status-hint">
+                <span>Local processing • Zero cloud telemetry</span>
+              </div>
             </div>
           </div>
         </form>

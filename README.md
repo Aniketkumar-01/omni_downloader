@@ -10,6 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-00d2ff.svg?style=flat-square)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0e121a.svg?style=flat-square&logo=windows)](https://github.com/Aniketkumar-01/omni_downloader/releases)
 [![Platform: Android](https://img.shields.io/badge/Platform-Android%207.0%2B-3DDC84.svg?style=flat-square&logo=android)](android/)
+[![Tauri + Rust](https://img.shields.io/badge/Desktop-Tauri%20v2%20%2B%20Rust-FFC131.svg?style=flat-square&logo=tauri)](src-tauri/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
 
 [**Download Windows Installer**](https://github.com/Aniketkumar-01/omni_downloader/releases/latest) • [**Android App Guide**](android/README.md) • [**Architecture & Documentation**](DOCUMENTATION.md) • [**Features**](#-features) • [**Quick Start**](#-quick-start-no-python-required) • [**FFmpeg Setup**](#-ffmpeg-setup-for-1080p-4k--mp3)
@@ -32,7 +33,13 @@
 - **⚡ Real-Time Progress Stream**: Powered by Server-Sent Events (SSE) with millisecond-precision tracking for progress percentage, live download speed (MB/s), downloaded size, and dynamic Estimated Time of Arrival (ETA).
 - **🎨 Sleek Dark Cyber-Obsidian UI**: Modern, responsive user interface built with smooth gradients, vibrant glowing accents, and high-legibility typography (`Outfit` and `JetBrains Mono`).
 - **🛡️ Local-First & Privacy-Focused**: Runs completely locally on your PC. No external tracking, no cloud telemetry, no account registration required.
-- **🍪 Bot Challenge Bypass**: Integrated cookie manager supports importing Netscape `cookies.txt` or auto-probing your local Edge/Chrome browser profiles to seamlessly bypass YouTube "Sign in to confirm you're not a bot" verifications.
+- **🍪 Bot Challenge Bypass & Auth**: Built-in **Cookies / Auth** browser selector (`None (Auto)`, `Firefox`, `Edge`, `Chrome`, `Brave`) right below the URL bar, plus Netscape `cookies.txt` import to bypass YouTube "Sign in to confirm you're not a bot" checks.
+- **♻️ Self-Healing Engine (Zero Maintenance)**:
+  - Automatically downloads and refreshes **`deno.exe`** (every 30 days) so YouTube JS `n`/sig challenges stay solved.
+  - Automatically checks and updates **`yt-dlp` + `yt-dlp-ejs`** (every 24 hours), with a **Stable / Nightly** channel toggle right in the UI.
+  - Automatically retries once after refreshing the engine if a download hits HTTP 403 or `ENGINE_OUTDATED`.
+  - Windows-optimized MP4 downloads avoid Opus-in-MP4 audio issues, use multi-threaded FFmpeg muxing, keep download timestamps (`--no-mtime`), and ignore conflicting global `yt-dlp` configs (`--ignore-config`).
+- **🦀 Hybrid Tauri v2 + Rust Desktop Shell (`src-tauri/`)**: Lightweight native Windows WebView2 shell (~26 MB release binary) reusing the existing `frontend/` UI while managing standalone `yt-dlp.exe`, `deno.exe`, and `ffmpeg.exe` binaries with instant process cancellation, native folder picker, and no port `8000` conflicts.
 
 ---
 

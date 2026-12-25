@@ -26,7 +26,7 @@ from app.config import (
     LOG_LEVEL
 )
 from app.core.security import API_TOKEN
-from app.downloader import MediaExtractionError, map_ytdlp_error, get_ffmpeg_path
+from app.downloader import MediaExtractionError, map_ytdlp_error, get_ffmpeg_path, get_deno_path, ensure_deno_installed
 from app.task_manager import task_manager
 from app.routers import (
     media_router,
@@ -55,6 +55,23 @@ async def lifespan(app: FastAPI):
         logger.info(f"FFmpeg binary detected and ready at: {ff}")
     else:
         logger.warning("No FFmpeg binary found! High-res (1080p/720p) stream merging will be unavailable.")
+
+    deno = get_deno_path()
+    if deno:
+        logger.info(f"Deno JS runtime detected and ready at: {deno}")
+    else:
+        logger.info("Deno JS runtime not found locally; starting background auto-download...")
+    loop.run_in_executor(None, lambda: ensure_deno_installed(check_update=True))
+
+    # Background self-healing engine check (yt-dlp + yt-dlp-ejs, rate-limited to once/24h)
+    def _bg_sync_engine():
+        try:
+            from app.routers.updater import sync_engine_packages
+            sync_engine_packages(force=False)
+        except Exception as exc:
+            logger.debug(f"Background engine update check skipped: {exc}")
+
+    loop.run_in_executor(None, _bg_sync_engine)
 
     logger.info(f"FastAPI Server started on {SERVER_HOST}:{SERVER_PORT} with TaskManager initialized.")
     yield

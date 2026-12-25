@@ -4,7 +4,51 @@
 
 const API_BASE = ""; // Relative to server root
 
+/** True when running inside the Tauri v2 desktop shell (Phase 4 hybrid adapter). */
+export function isTauri() {
+  return Boolean(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
+}
+
+function tauriInvoke(cmd, args = {}) {
+  return window.__TAURI__.core.invoke(cmd, args);
+}
+
+function normalizeTauriMediaInfo(url, raw) {
+  const isPlaylist = raw?._type === "playlist" || Array.isArray(raw?.entries);
+  const platform = (raw?.extractor_key || "universal").toLowerCase();
+  const entries = isPlaylist ? (raw.entries || []).filter(Boolean) : [raw];
+  const items = entries.map((e, i) => ({
+    id: String(e?.id || i + 1),
+    title: e?.title || `Item ${i + 1}`,
+    url: e?.url || e?.webpage_url || url,
+    duration: e?.duration ?? null,
+    duration_string: e?.duration_string ?? null,
+    thumbnail: e?.thumbnail || (Array.isArray(e?.thumbnails) && e.thumbnails.length ? e.thumbnails[e.thumbnails.length - 1].url : null),
+    channel: e?.uploader || e?.channel || platform,
+    filesize: e?.filesize || e?.filesize_approx || null,
+    filesize_formatted: null,
+    quality_sizes: {},
+    quality_sizes_formatted: {},
+  }));
+  return {
+    url,
+    is_playlist: isPlaylist,
+    title: raw?.title || items[0]?.title || "Media",
+    thumbnail: raw?.thumbnail || items[0]?.thumbnail || null,
+    channel: raw?.uploader || raw?.channel || platform,
+    platform,
+    item_count: items.length,
+    items,
+    available_qualities: ["best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "audio_mp3"],
+    quality_sizes: {},
+    quality_sizes_formatted: {},
+    estimated_filesize: raw?.filesize || raw?.filesize_approx || null,
+    filesize_formatted: null,
+  };
+}
+
 export async function syncAuthToken() {
+  if (isTauri()) return "";
   if (window.__AUTH_TOKEN__) return window.__AUTH_TOKEN__;
   try {
     const res = await fetch(`${API_BASE}/api/token`);
@@ -30,6 +74,13 @@ function getAuthHeaders(extra = {}) {
 }
 
 export async function fetchMediaInfo(url, cookieBrowser = null) {
+  if (isTauri()) {
+    const raw = await tauriInvoke("fetch_media_info", {
+      url,
+      cookieBrowser: cookieBrowser === "none" ? null : (cookieBrowser || null),
+    });
+    return normalizeTauriMediaInfo(url, raw);
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/info`, {
     method: "POST",
@@ -84,6 +135,15 @@ export async function fetchBatchMediaInfo(urls, cookieBrowser = null) {
 }
 
 export async function startDownload({ url, urls = null, isPlaylist, selectedVideoIds, batchItems = null, playlistTitle = null, quality, cookieBrowser = null, downloadDir = null }) {
+  if (isTauri()) {
+    const taskId = await tauriInvoke("start_download", {
+      url,
+      quality: quality || "best",
+      cookieBrowser: cookieBrowser === "none" ? null : (cookieBrowser || null),
+      downloadDir: downloadDir || null,
+    });
+    return { task_id: taskId };
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/download`, {
     method: "POST",
@@ -119,6 +179,10 @@ export async function startDownload({ url, urls = null, isPlaylist, selectedVide
 }
 
 export async function cancelTask(taskId) {
+  if (isTauri()) {
+    const ok = await tauriInvoke("cancel_download", { taskId });
+    return { status: ok ? "cancelled" : "not_found" };
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(taskId)}/cancel`, {
     method: "POST",
@@ -171,6 +235,13 @@ export async function getAppVersion() {
 }
 
 export async function getClipboardText() {
+  if (isTauri()) {
+    try {
+      return (await tauriInvoke("get_clipboard_text")) || "";
+    } catch (_) {
+      return "";
+    }
+  }
   await syncAuthToken();
   try {
     const response = await fetch(`${API_BASE}/api/clipboard`, {
@@ -185,6 +256,10 @@ export async function getClipboardText() {
 }
 
 export async function openDownloadsFolder(taskId = null) {
+  if (isTauri()) {
+    await tauriInvoke("open_folder", { path: null });
+    return { status: "success" };
+  }
   await syncAuthToken();
   const url = taskId 
     ? `${API_BASE}/api/open-folder?task_id=${encodeURIComponent(taskId)}`
@@ -197,8 +272,12 @@ export async function openDownloadsFolder(taskId = null) {
   return await response.json();
 }
 
-export async function openFile(taskId) {
-  const response = await fetch(`${API_BASE}/api/open-file?task_id=${encodeURIComponent(taskId)}`, {
+export async function openFile(filePathOrTaskId) {
+  if (isTauri()) {
+    await tauriInvoke("open_file", { path: filePathOrTaskId });
+    return { status: "success" };
+  }
+  const response = await fetch(`${API_BASE}/api/open-file?task_id=${encodeURIComponent(filePathOrTaskId)}`, {
     method: "POST",
     headers: getAuthHeaders(),
   });
@@ -210,6 +289,10 @@ export async function openFile(taskId) {
 }
 
 export async function getDownloadDir() {
+  if (isTauri()) {
+    const s = await tauriInvoke("get_system_status");
+    return { download_dir: s.download_dir };
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/download-dir`, {
     headers: getAuthHeaders(),
@@ -222,6 +305,10 @@ export async function getDownloadDir() {
 }
 
 export async function setDownloadDir(dirPath) {
+  if (isTauri()) {
+    const saved = await tauriInvoke("set_download_dir", { downloadDir: dirPath });
+    return { status: "success", download_dir: saved };
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/download-dir`, {
     method: "POST",
@@ -238,6 +325,9 @@ export async function setDownloadDir(dirPath) {
 }
 
 export async function chooseFolder() {
+  if (isTauri()) {
+    return await tauriInvoke("choose_folder");
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/choose-folder`, {
     method: "POST",
@@ -383,6 +473,14 @@ export async function applyAppUpdate(installerPath = null, silent = true) {
 }
 
 export async function getEngineVersion() {
+  if (isTauri()) {
+    const s = await tauriInvoke("get_system_status");
+    return {
+      installed_version: s.ytdlp_installed ? "managed" : "missing",
+      channel: s.engine_channel || "stable",
+      engine_dir: s.ytdlp_path || "",
+    };
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/engine/version`, {
     headers: getAuthHeaders(),
@@ -395,6 +493,10 @@ export async function getEngineVersion() {
 }
 
 export async function updateEngine() {
+  if (isTauri()) {
+    const s = await tauriInvoke("ensure_runtime_binaries");
+    return { status: "success", current_version: s.ytdlp_installed ? "updated" : "missing" };
+  }
   await syncAuthToken();
   const response = await fetch(`${API_BASE}/api/engine/update`, {
     method: "POST",
@@ -403,6 +505,24 @@ export async function updateEngine() {
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
     throw new Error(err.message || err.detail || "Failed to update engine");
+  }
+  return await response.json();
+}
+
+export async function setEngineChannel(channel, updateNow = true) {
+  if (isTauri()) {
+    const saved = await tauriInvoke("set_engine_channel", { channel, updateNow });
+    return { status: "success", channel: saved };
+  }
+  await syncAuthToken();
+  const response = await fetch(`${API_BASE}/api/engine/channel`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ channel, update_now: updateNow }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || err.detail || "Failed to switch engine channel");
   }
   return await response.json();
 }

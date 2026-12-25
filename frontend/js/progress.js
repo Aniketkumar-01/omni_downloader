@@ -12,7 +12,23 @@ export class ProgressTracker {
     this.onCancel = onCancel || (() => {});
     this.eventSource = null;
     this.pollInterval = null;
+    this.tauriUnlisten = null;
     this.isFinished = false;
+  }
+
+  _formatSpeed(bytesPerSec) {
+    if (!bytesPerSec || bytesPerSec <= 0) return "--";
+    if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+    if (bytesPerSec >= 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+    return `${Math.round(bytesPerSec)} B/s`;
+  }
+
+  _formatEta(secs) {
+    if (secs === null || secs === undefined || secs < 0) return "--";
+    const s = Math.round(secs);
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
   }
 
   handleUpdate(data) {
@@ -53,6 +69,41 @@ export class ProgressTracker {
   start() {
     this.close();
     this.isFinished = false;
+
+    // 0. Tauri v2 desktop mode: subscribe to native Rust "download-progress" events
+    if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+      window.__TAURI__.event
+        .listen("download-progress", (event) => {
+          const p = event && event.payload;
+          if (!p || p.task_id !== this.taskId) return;
+          const pct =
+            p.total_bytes && p.total_bytes > 0 && p.downloaded_bytes >= 0
+              ? Math.min(100, (p.downloaded_bytes / p.total_bytes) * 100)
+              : p.status === "completed"
+                ? 100
+                : 0;
+          this.handleUpdate({
+            task_id: p.task_id,
+            status: p.status,
+            progress: pct,
+            downloaded_bytes: p.downloaded_bytes,
+            total_bytes: p.total_bytes,
+            speed_str: p.status === "completed" ? "Complete" : this._formatSpeed(p.speed),
+            eta_str: p.status === "completed" ? "00:00" : this._formatEta(p.eta),
+            output_files: p.filepath ? [p.filepath] : [],
+            error_message: p.error || undefined,
+          });
+        })
+        .then((unlisten) => {
+          if (this.isFinished) {
+            unlisten();
+          } else {
+            this.tauriUnlisten = unlisten;
+          }
+        })
+        .catch((err) => console.warn("Tauri event listener error:", err));
+      return;
+    }
 
     // 1. Setup Server-Sent Events with auth token query param
     const token = window.__AUTH_TOKEN__ || "";
@@ -106,6 +157,10 @@ export class ProgressTracker {
   }
 
   close() {
+    if (this.tauriUnlisten) {
+      this.tauriUnlisten();
+      this.tauriUnlisten = null;
+    }
     if (this.eventSource) {
       this.eventSource.close();
       this.eventSource = null;

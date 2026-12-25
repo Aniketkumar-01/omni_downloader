@@ -389,20 +389,55 @@ class TaskManager:
                                 downloaded_files.append(str(ydl.prepare_filename(info)))
             else:
                 self.update_task_from_thread(task_id, current_item=items_to_download[0].title if items_to_download else (media_info.title if 'media_info' in locals() else "Downloading..."))
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(request.url, download=True)
-                    if info:
-                        if 'requested_downloads' in info and info['requested_downloads']:
-                            for req_d in info['requested_downloads']:
-                                fp = req_d.get('filepath') or req_d.get('_filename')
-                                if fp:
-                                    downloaded_files.append(str(fp))
-                        elif info.get('filepath'):
-                            downloaded_files.append(str(info['filepath']))
-                        elif info.get('_filename'):
-                            downloaded_files.append(str(info['_filename']))
-                        else:
-                            downloaded_files.append(str(ydl.prepare_filename(info)))
+
+                def _run_single_download(opts_to_use):
+                    with yt_dlp.YoutubeDL(opts_to_use) as ydl:
+                        info = ydl.extract_info(request.url, download=True)
+                        if info:
+                            if 'requested_downloads' in info and info['requested_downloads']:
+                                for req_d in info['requested_downloads']:
+                                    fp = req_d.get('filepath') or req_d.get('_filename')
+                                    if fp:
+                                        downloaded_files.append(str(fp))
+                            elif info.get('filepath'):
+                                downloaded_files.append(str(info['filepath']))
+                            elif info.get('_filename'):
+                                downloaded_files.append(str(info['_filename']))
+                            else:
+                                downloaded_files.append(str(ydl.prepare_filename(info)))
+
+                try:
+                    _run_single_download(ydl_opts)
+                except Exception as dl_err:
+                    detail = map_ytdlp_error(dl_err)
+                    if detail.code != "ENGINE_OUTDATED" or self.is_cancelled(task_id):
+                        raise
+                    # Auto-heal once: refresh yt-dlp + yt-dlp-ejs and retry download
+                    logger.warning(f"Task {task_id} hit {detail.code}; auto-updating engine and retrying once...")
+                    self.update_task_from_thread(
+                        task_id,
+                        current_item="Platform changed — updating download engine and retrying once..."
+                    )
+                    try:
+                        from app.routers.updater import sync_engine_packages
+                        sync_engine_packages(force=True)
+                    except Exception as upd_err:
+                        logger.warning(f"Auto engine refresh before retry failed: {upd_err}")
+                        raise dl_err
+                    import importlib
+                    importlib.reload(yt_dlp)
+                    retry_opts = build_ydl_download_options(
+                        quality=request.quality,
+                        output_dir=target_out_dir,
+                        is_playlist=False,
+                        playlist_title=playlist_title,
+                        platform=media_platform,
+                        cookie_browser=cookie_browser_val,
+                        cookie_file=temp_cookie_path,
+                        progress_hook=progress_hook,
+                        postprocessor_hook=postprocessor_hook
+                    )
+                    _run_single_download(retry_opts)
 
             # Resolve actual downloaded files on disk safely without bracket-glob syntax issues
             resolved_files = []
