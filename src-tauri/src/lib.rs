@@ -192,6 +192,104 @@ fn open_folder(path: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct DownloadedFileItem {
+    path: String,
+    name: String,
+    folder: String,
+    ext: String,
+    kind: String,
+    size_bytes: u64,
+    modified_ms: u64,
+}
+
+#[tauri::command]
+fn list_downloads() -> Result<serde_json::Value, String> {
+    let root = get_effective_download_dir();
+    let video_exts = ["mp4", "mkv", "webm", "mov", "avi", "m4v"];
+    let audio_exts = ["mp3", "m4a", "wav", "opus", "flac", "ogg"];
+    let mut items: Vec<DownloadedFileItem> = Vec::new();
+
+    let mut scan_dirs = vec![root.clone()];
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                scan_dirs.push(p);
+            }
+        }
+    }
+
+    for dir in scan_dirs {
+        let folder_label = if dir == root {
+            String::new()
+        } else {
+            dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+        };
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_lowercase())
+                    .unwrap_or_default();
+                let kind = if video_exts.contains(&ext.as_str()) {
+                    "video"
+                } else if audio_exts.contains(&ext.as_str()) {
+                    "audio"
+                } else {
+                    continue;
+                };
+                if let Ok(meta) = entry.metadata() {
+                    let modified_ms = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    items.push(DownloadedFileItem {
+                        path: p.display().to_string(),
+                        name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                        folder: folder_label.clone(),
+                        ext,
+                        kind: kind.to_string(),
+                        size_bytes: meta.len(),
+                        modified_ms,
+                    });
+                }
+            }
+        }
+    }
+
+    items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    let total_bytes: u64 = items.iter().map(|i| i.size_bytes).sum();
+    Ok(serde_json::json!({
+        "download_dir": root.display().to_string(),
+        "total_count": items.len(),
+        "total_bytes": total_bytes,
+        "items": items
+    }))
+}
+
+#[tauri::command]
+fn delete_download(path: String) -> Result<bool, String> {
+    let root = get_effective_download_dir()
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let target = std::path::PathBuf::from(&path)
+        .canonicalize()
+        .map_err(|_| "File not found.".to_string())?;
+    if !target.starts_with(&root) || !target.is_file() {
+        return Err("Refused to delete file outside the download directory.".to_string());
+    }
+    std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[tauri::command]
 fn open_file(path: String) -> Result<(), String> {
     if path.trim().is_empty() {
@@ -239,7 +337,9 @@ pub fn run() {
             get_clipboard_text,
             choose_folder,
             open_folder,
-            open_file
+            open_file,
+            list_downloads,
+            delete_download
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniDownloader");

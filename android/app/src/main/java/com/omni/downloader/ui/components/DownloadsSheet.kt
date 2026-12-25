@@ -9,7 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -329,6 +329,21 @@ fun DownloadsSheet(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
+            var searchQuery by remember { mutableStateOf("") }
+            var activeFilter by remember { mutableStateOf("all") }
+            val filteredHistory = remember(downloadHistory, searchQuery, activeFilter) {
+                val q = searchQuery.trim().lowercase()
+                downloadHistory.filter { item ->
+                    val matchesType = when (activeFilter) {
+                        "audio" -> item.isAudioMedia
+                        "video" -> !item.isAudioMedia
+                        else -> true
+                    }
+                    val matchesQuery = q.isEmpty() || item.currentTitle.lowercase().contains(q)
+                    matchesType && matchesQuery
+                }
+            }
+
             // Recent Downloads Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -336,7 +351,7 @@ fun DownloadsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Recent Downloads (${downloadHistory.size})",
+                    "Recent Downloads (${filteredHistory.size})",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondary
@@ -348,9 +363,39 @@ fun DownloadsSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            if (downloadHistory.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search downloads...", fontSize = 12.sp, color = TextSecondary) },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("all" to "All", "video" to "Video", "audio" to "Audio").forEach { (key, label) ->
+                        FilterChip(
+                            selected = activeFilter == key,
+                            onClick = { activeFilter = key },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
 
-            if (activeDownload == null && queuedTasks.isEmpty() && downloadHistory.isEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (activeDownload == null && queuedTasks.isEmpty() && filteredHistory.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -365,7 +410,11 @@ fun DownloadsSheet(
                             modifier = Modifier.size(44.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("No active or recent downloads", color = TextSecondary, fontSize = 13.sp)
+                        Text(
+                            if (downloadHistory.isEmpty()) "No active or recent downloads" else "No downloads match your filter",
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
                     }
                 }
             } else {
@@ -375,7 +424,7 @@ fun DownloadsSheet(
                         .heightIn(max = 440.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(downloadHistory, key = { it.taskId }) { historyItem ->
+                    items(filteredHistory, key = { it.taskId }) { historyItem ->
                         val isCompleted = historyItem.status == TaskStatus.COMPLETED
                         val isAudio = historyItem.isAudioMedia
 

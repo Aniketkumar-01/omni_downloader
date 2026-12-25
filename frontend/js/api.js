@@ -526,3 +526,43 @@ export async function setEngineChannel(channel, updateNow = true) {
   }
   return await response.json();
 }
+
+export async function listDownloads() {
+  if (isTauri()) {
+    return await tauriInvoke("list_downloads");
+  }
+  await syncAuthToken();
+  const response = await fetch(`${API_BASE}/api/downloads`, {
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || err.detail || "Failed to load downloads");
+  }
+  return await response.json();
+}
+
+export async function deleteDownload(filePath) {
+  if (isTauri()) {
+    await tauriInvoke("delete_download", { path: filePath });
+    return { status: "success" };
+  }
+  await syncAuthToken();
+  const response = await fetch(`${API_BASE}/api/downloads?path=${encodeURIComponent(filePath)}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || err.detail || "Failed to delete file");
+  }
+  return await response.json();
+}
+
+export async function openPathInFolder(folderPath) {
+  if (isTauri()) {
+    await tauriInvoke("open_folder", { path: folderPath || null });
+    return { status: "success" };
+  }
+  return await openDownloadsFolder();
+}

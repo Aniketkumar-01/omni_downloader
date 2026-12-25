@@ -53,6 +53,72 @@ async def get_task_status(task_id: str):
     return task
 
 
+_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
+_AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".opus", ".flac", ".ogg"}
+
+
+@router.get("/downloads")
+async def list_downloads():
+    """Lists downloaded media files in the active download directory (and 1-level playlist subfolders)."""
+    root = get_default_download_dir().resolve()
+    items = []
+    scan_dirs = [root]
+    if root.exists():
+        try:
+            for entry in root.iterdir():
+                if entry.is_dir():
+                    scan_dirs.append(entry)
+        except Exception:
+            pass
+
+    for d in scan_dirs:
+        folder_label = "" if d == root else d.name
+        try:
+            for f in d.iterdir():
+                if not f.is_file():
+                    continue
+                ext = f.suffix.lower()
+                if ext in _VIDEO_EXTS:
+                    kind = "video"
+                elif ext in _AUDIO_EXTS:
+                    kind = "audio"
+                else:
+                    continue
+                st = f.stat()
+                items.append({
+                    "path": str(f.resolve()),
+                    "name": f.name,
+                    "folder": folder_label,
+                    "ext": ext.lstrip("."),
+                    "kind": kind,
+                    "size_bytes": st.st_size,
+                    "modified_ms": int(st.st_mtime * 1000),
+                })
+        except Exception:
+            continue
+
+    items.sort(key=lambda x: x["modified_ms"], reverse=True)
+    return {
+        "download_dir": str(root),
+        "total_count": len(items),
+        "total_bytes": sum(i["size_bytes"] for i in items),
+        "items": items,
+    }
+
+
+@router.delete("/downloads")
+async def delete_download(path: str):
+    """Deletes a downloaded file inside the active download directory (path-traversal safe)."""
+    root = get_default_download_dir().resolve()
+    target = Path(path).resolve()
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found.")
+    if not is_safe_subpath(target, root):
+        raise HTTPException(status_code=403, detail="Refused to delete file outside the download directory.")
+    target.unlink()
+    return {"status": "success", "deleted": str(target)}
+
+
 @router.post("/tasks/{task_id}/cancel")
 async def cancel_download_task(task_id: str):
     """Cancels an active download task."""

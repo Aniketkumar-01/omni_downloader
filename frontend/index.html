@@ -41,6 +41,15 @@
           <span class="utility-label">GitHub</span>
         </a>
 
+        <button type="button" id="btn-open-downloads" class="utility-btn" title="Manage Downloaded Files">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Downloads</span>
+        </button>
+
         <button type="button" id="btn-check-updates" class="utility-btn" title="Check for Updates">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
@@ -477,6 +486,37 @@
         <button type="button" id="btn-grant-permission-cmd" class="btn-modal-primary">
           <span id="btn-grant-permission-text">Install FFmpeg Automatically</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Downloads Center Modal -->
+  <div id="downloads-library-modal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="downloads-modal-title">
+    <div class="modal-card dl-modal-card">
+      <div class="modal-header">
+        <div class="modal-header-text">
+          <h3 id="downloads-modal-title" class="modal-title">Downloads Center</h3>
+          <p id="downloads-summary-text" class="modal-subtitle">0 files • 0 B</p>
+        </div>
+        <button type="button" id="btn-close-downloads-modal" class="btn-modal-close" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <div class="modal-body dl-modal-body">
+        <div class="dl-toolbar">
+          <input type="text" id="downloads-search-input" class="dl-search-input" placeholder="Search downloaded files...">
+          <div class="dl-filter-tabs" role="tablist">
+            <button type="button" class="dl-filter-tab active" data-filter="all">All</button>
+            <button type="button" class="dl-filter-tab" data-filter="video">Video</button>
+            <button type="button" class="dl-filter-tab" data-filter="audio">Audio</button>
+          </div>
+        </div>
+
+        <div id="downloads-library-list" class="dl-library-list"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="btn-refresh-downloads" class="btn-modal-secondary">Refresh</button>
+        <button type="button" id="btn-downloads-open-folder" class="btn-modal-primary">Open Folder</button>
       </div>
     </div>
   </div>

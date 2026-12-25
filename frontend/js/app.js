@@ -42,6 +42,7 @@ import {
 } from "./components/download-queue.js";
 import { initSettings } from "./components/settings-dialog.js";
 import { initUpdater } from "./components/updater-dialog.js";
+import { initDownloadsLibrary } from "./components/downloads-library.js";
 
 // DOM Elements
 const urlForm = document.getElementById("url-form");
@@ -322,6 +323,7 @@ function initApp() {
   });
   initSettings();
   initUpdater({ onRetrySubmission: handleUrlSubmission });
+  initDownloadsLibrary();
 
   // 1b. Restore persisted browser cookie selection
   if (cookieBrowserSelect) {
