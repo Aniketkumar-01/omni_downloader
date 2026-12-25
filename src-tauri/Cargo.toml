@@ -1,6 +1,6 @@
 [package]
 name = "omnidownloader"
-version = "1.5.1"
+version = "1.6.0"
 description = "OmniDownloader - Hybrid Tauri v2 + Managed CLI Binaries (yt-dlp, deno, ffmpeg)"
 authors = ["OmniDownloader"]
 edition = "2021"
