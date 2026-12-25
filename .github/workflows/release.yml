@@ -85,6 +85,36 @@ jobs:
             dist/OmniDownloader-Setup.exe
             dist/OmniDownloader.exe
 
+  build-windows-tauri:
+    name: Build Windows Rust/Tauri v2 EXE
+    runs-on: windows-latest
+    if: "!startsWith(github.ref_name, 'android-')"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Tauri v2 Release Binary
+        working-directory: src-tauri
+        run: cargo build --release
+
+      - name: Stage Rust/Tauri Executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-tauri | Out-Null
+          Copy-Item src-tauri/target/release/omnidownloader.exe dist-tauri/OmniDownloader-Rust-Tauri.exe
+          $size = (Get-Item dist-tauri/OmniDownloader-Rust-Tauri.exe).Length / 1MB
+          Write-Host "OmniDownloader-Rust-Tauri.exe successfully generated ($([math]::Round($size, 2)) MB)"
+
+      - name: Upload Rust/Tauri Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-tauri-binary
+          path: dist-tauri/OmniDownloader-Rust-Tauri.exe
+
   build-android:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -121,7 +151,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows, build-android]
+    needs: [build-windows, build-windows-tauri, build-android]
     runs-on: ubuntu-latest
     if: always() && !cancelled() && !contains(needs.*.result, 'failure') && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch')
 
@@ -134,6 +164,13 @@ jobs:
         continue-on-error: true
         with:
           name: windows-binaries
+          path: dist-release
+
+      - name: Download Rust/Tauri Artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: windows-tauri-binary
           path: dist-release
 
       - name: Download Android Artifact
