@@ -128,15 +128,27 @@ object YoutubeDLEngine {
     /**
      * Updates the embedded yt-dlp core to the latest upstream release.
      */
-    suspend fun updateYtDlpCore(context: Context): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun updateYtDlpCore(context: Context, useNightly: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         try {
             ensureInitialized(context)
-            val status = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext)
+            val channel = if (useNightly) YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
+            val status = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, channel)
             Result.success("Engine updated successfully ($status)")
         } catch (e: Exception) {
             Log.e(TAG, "yt-dlp update error: ${e.message}", e)
             Result.failure(e)
         }
+    }
+
+    private fun isYouTubeUrl(url: String): Boolean =
+        url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true)
+
+    private fun isOutdatedOr403Error(err: Throwable?): Boolean {
+        val msg = (err?.message ?: "").lowercase(Locale.US)
+        return msg.contains("http error 403") ||
+            msg.contains("unable to extract") ||
+            msg.contains("signature extraction failed") ||
+            msg.contains("n challenge solving failed")
     }
 
     /**
@@ -159,14 +171,16 @@ object YoutubeDLEngine {
             val isPlaylistUrl = isUrlPlaylist || isMultiBatch
 
             val applyHeaders: (YoutubeDLRequest, String) -> Unit = { req, url ->
+                req.addOption("--ignore-config")
                 req.addOption("--skip-download")
                 req.addOption("--no-warnings")
                 req.addOption("--no-update")
                 req.addOption("--no-check-certificates")
                 req.addOption("--socket-timeout", "30")
                 req.addOption("--retries", "10")
-                req.addOption("--user-agent", BROWSER_USER_AGENT)
-                req.addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
+                if (isYouTubeUrl(url)) {
+                    req.addOption("--sleep-requests", "0.75")
+                }
                 val cacheDir = File(context.cacheDir, "ytdlp_cache").apply { mkdirs() }
                 req.addOption("--cache-dir", cacheDir.absolutePath)
 
@@ -360,6 +374,7 @@ object YoutubeDLEngine {
 
             val configureRequest: (YoutubeDLRequest, String, Boolean, Int) -> Unit = { req, targetUrl, isPl, itemIndex ->
                 req.addOption("-c") // Support resume for paused downloads
+                req.addOption("--ignore-config")
                 req.addOption("--no-mtime")
                 req.addOption("--windows-filenames")
                 req.addOption("--no-warnings")
@@ -370,8 +385,11 @@ object YoutubeDLEngine {
                 req.addOption("--fragment-retries", "10")
                 req.addOption("--concurrent-fragments", "4")
                 req.addOption("--buffer-size", "16K")
-                req.addOption("--user-agent", BROWSER_USER_AGENT)
-                req.addOption("--add-header", "Accept-Language:en-US,en;q=0.9")
+                if (isYouTubeUrl(targetUrl)) {
+                    req.addOption("--sleep-requests", "0.75")
+                    req.addOption("--sleep-interval", "2")
+                    req.addOption("--max-sleep-interval", "5")
+                }
 
                 // Explicit writable cache and paths for Android
                 val cacheDir = File(context.cacheDir, "ytdlp_cache").apply { mkdirs() }
@@ -406,6 +424,7 @@ object YoutubeDLEngine {
                     req.addOption("-o", "${targetDir.absolutePath}/%(title).100B [%(id)s].%(ext)s")
                 }
 
+                val audioSel = if (isYouTubeUrl(targetUrl)) "(ba[acodec!=opus]/ba)" else "ba"
                 when (qualityId) {
                     "audio_mp3" -> {
                         req.addOption("-x")
@@ -413,22 +432,22 @@ object YoutubeDLEngine {
                         req.addOption("--audio-quality", "192K")
                     }
                     "1080p" -> {
-                        req.addOption("-f", "bv*[height<=?1080]+ba/b[height<=?1080]/bv*+ba/best")
+                        req.addOption("-f", "bv*[height<=?1080]+$audioSel/b[height<=?1080]/bv*+ba/best")
                         req.addOption("--format-sort", "res:1080,fps,vcodec:h264:vp9:av01,ext:mp4:m4a")
                         req.addOption("--merge-output-format", "mp4")
                     }
                     "720p" -> {
-                        req.addOption("-f", "bv*[height<=?720]+ba/b[height<=?720]/bv*+ba/best")
+                        req.addOption("-f", "bv*[height<=?720]+$audioSel/b[height<=?720]/bv*+ba/best")
                         req.addOption("--format-sort", "res:720,fps,vcodec:h264:vp9:av01,ext:mp4:m4a")
                         req.addOption("--merge-output-format", "mp4")
                     }
                     "480p" -> {
-                        req.addOption("-f", "bv*[height<=?480]+ba/b[height<=?480]/bv*+ba/best")
+                        req.addOption("-f", "bv*[height<=?480]+$audioSel/b[height<=?480]/bv*+ba/best")
                         req.addOption("--format-sort", "res:480,fps,vcodec:h264:vp9:av01,ext:mp4:m4a")
                         req.addOption("--merge-output-format", "mp4")
                     }
                     else -> {
-                        req.addOption("-f", "bv*+ba/b/best")
+                        req.addOption("-f", "bv*+$audioSel/bv*+ba/b/best")
                         req.addOption("--format-sort", "res,fps,vcodec:h264:vp9:av01,ext:mp4:m4a")
                         req.addOption("--merge-output-format", "mp4")
                     }
@@ -463,13 +482,13 @@ object YoutubeDLEngine {
                     }
                 }
             } else {
-                // Single video or YouTube playlist
+                // Single video or YouTube playlist (with auto-retry once on 403 / outdated engine)
                 val rawSingleUrl = urls.first()
                 val singleUrl = preprocessUrl(rawSingleUrl)
                 val isTargetPlaylist = isPlaylist || singleUrl.contains("playlist", ignoreCase = true) || singleUrl.contains("list=", ignoreCase = true)
-                val req = YoutubeDLRequest(singleUrl)
-                configureRequest(req, singleUrl, isTargetPlaylist, 0)
-                try {
+                val execSingle: () -> Unit = {
+                    val req = YoutubeDLRequest(singleUrl)
+                    configureRequest(req, singleUrl, isTargetPlaylist, 0)
                     if (processId != null) {
                         YoutubeDL.getInstance().execute(req, processId) { progress, eta, line ->
                             onProgress(progress, eta, line ?: "")
@@ -479,9 +498,28 @@ object YoutubeDLEngine {
                             onProgress(progress, eta, line ?: "")
                         }
                     }
+                }
+                try {
+                    execSingle()
                 } catch (execErr: Exception) {
-                    Log.w(TAG, "Download execution error: ${execErr.message}", execErr)
-                    downloadError = execErr
+                    if (isOutdatedOr403Error(execErr)) {
+                        Log.w(TAG, "Hit 403/outdated extractor; updating yt-dlp core and retrying once...")
+                        onProgress(0f, -1L, "Platform changed — updating download engine and retrying...")
+                        val upd = updateYtDlpCore(context, useNightly = false)
+                        if (upd.isSuccess) {
+                            try {
+                                execSingle()
+                            } catch (retryErr: Exception) {
+                                Log.w(TAG, "Retry after engine update failed: ${retryErr.message}", retryErr)
+                                downloadError = retryErr
+                            }
+                        } else {
+                            downloadError = execErr
+                        }
+                    } else {
+                        Log.w(TAG, "Download execution error: ${execErr.message}", execErr)
+                        downloadError = execErr
+                    }
                 }
             }
 

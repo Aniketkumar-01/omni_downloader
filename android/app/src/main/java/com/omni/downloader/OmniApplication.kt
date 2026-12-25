@@ -46,11 +46,17 @@ class OmniApplication : Application() {
             FFmpeg.getInstance().init(this)
             Log.i(TAG, "Embedded FFmpeg engine successfully initialized.")
 
-            // Quietly update yt-dlp core in background to keep extractors fresh for YouTube, Instagram, Reddit, etc.
+            // Quietly update yt-dlp core in background (rate-limited to once every 24h)
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val status = YoutubeDL.getInstance().updateYoutubeDL(this@OmniApplication)
-                    Log.i(TAG, "yt-dlp core background update status: $status")
+                    val prefs = getSharedPreferences("omni_engine_prefs", MODE_PRIVATE)
+                    val lastCheck = prefs.getLong("last_ytdlp_check_ms", 0L)
+                    val now = System.currentTimeMillis()
+                    if (now - lastCheck >= 24L * 60L * 60L * 1000L) {
+                        val status = YoutubeDL.getInstance().updateYoutubeDL(this@OmniApplication)
+                        prefs.edit().putLong("last_ytdlp_check_ms", now).apply()
+                        Log.i(TAG, "yt-dlp core background update status: $status")
+                    }
                 } catch (updateErr: Exception) {
                     Log.w(TAG, "yt-dlp core background update check: ${updateErr.message}")
                 }
